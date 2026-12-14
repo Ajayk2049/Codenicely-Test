@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pulsesync}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pulsesync}
+      POSTGRES_DB: ${POSTGRES_DB:-pulsesync}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pulsesync_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-pulsesync} -d $${POSTGRES_DB:-pulsesync}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - pulsesync_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      # Empty OPENAI_API_KEY is fine: the RCA agent then uses its
+      # deterministic fallback (all 4 tools, 1s apart, streamed over WS).
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-pulsesync}:${POSTGRES_PASSWORD:-pulsesync}@postgres:5432/${POSTGRES_DB:-pulsesync}
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${SECRET_KEY:-pulsesync-dev-secret-change-in-production}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+    volumes:
+      - ./backend/uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pulsesync_pgdata:
+  pulsesync_redisdata:
